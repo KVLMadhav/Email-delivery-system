@@ -1,0 +1,48 @@
+# Two containers:
+#   db   PostgreSQL: messages, deliveries (the queue), bounce events and the suppression list
+#   app  the Java API plus the background delivery workers
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: email
+      POSTGRES_USER: email
+      POSTGRES_PASSWORD: learning-only
+    volumes:
+      # Named volume: data survives "docker compose down", but not "docker compose down -v".
+      - email-data:/var/lib/postgresql/data
+      # Scripts in this folder run once, when the data volume is empty.
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
+    ports:
+      # Only for you: lets psql or the optional integration test on your computer reach the database.
+      # Port 5433 (not 5432) so it does not clash with a PostgreSQL you may already have installed.
+      - "127.0.0.1:5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U email -d email"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  app:
+    build: .
+    image: email-delivery-learning:local
+    restart: unless-stopped
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/email
+      DB_USER: email
+      DB_PASSWORD: learning-only
+      PORT: "8080"
+      WORKER_THREADS: "2"
+      # Short waits so a retry demo takes seconds, not minutes. Real systems use minutes.
+      RETRY_BASE_SECONDS: "1"
+      SIMULATED_SEND_DELAY_MILLIS: "100"
+    ports:
+      # Bound to this computer only. The demo has no login, so it must not be reachable from outside.
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  email-data:
